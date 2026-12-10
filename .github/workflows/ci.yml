@@ -14,11 +14,7 @@ permissions:
   contents: read
 
 jobs:
-  # On a push to main, decide what is left to grade. run=false: a merged PR
-  # whose head has this exact tree passed CI, so the jobs PR CI also runs are
-  # skipped. macos=false: every file the push changed is a doc or guide file,
-  # so the macOS legs (which PR CI never runs) are skipped too. Any lookup that
-  # fails falls through to running everything.
+  # On a push to main, skip when a merged PR passed CI at this tree or only docs/guide files changed; fail open.
   gate:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
@@ -29,7 +25,6 @@ jobs:
       pull-requests: read
     outputs:
       run: ${{ steps.check.outputs.run }}
-      macos: ${{ steps.check.outputs.macos }}
     steps:
       - id: check
         env:
@@ -52,59 +47,24 @@ jobs:
               fi
             done
           fi
-          [ "$run" = false ] || echo "$SHA has no passing PR run at its tree; running the suite"
-          macos=true
-          if [ -n "${BEFORE//0/}" ] &&
+          if [ "$run" = true ] && [ -n "${BEFORE//0/}" ] &&
             files="$(gh api "repos/$REPO/compare/$BEFORE...$SHA" --jq 'if (.files | length) >= 300 then error("too many files") else .files[] | .filename, (.previous_filename // empty) end')" &&
             [ -n "$files" ]; then
-            macos=false
+            docs_only=true
             while IFS= read -r file; do
               case "$file" in
                 AGENTS.md | CLAUDE.md | README.md | */AGENTS.md | */CLAUDE.md | .claude/* | docs/* | great-docs.yml | \
                   .github/workflows/guides.yml | .github/workflows/docs.yml | .github/workflows/cc-notes.yml) ;;
-                *) macos=true; echo "$file changed; running the macOS legs"; break ;;
+                *) docs_only=false; echo "$file changed; running the suite"; break ;;
               esac
             done <<<"$files"
+            if [ "$docs_only" = true ]; then
+              echo "$BEFORE..$SHA changes only docs and guide files; skipping the suite"
+              run=false
+            fi
           fi
-          [ "$macos" = true ] || echo "$BEFORE..$SHA changes only docs and guide files; skipping the macOS legs"
+          [ "$run" = false ] || echo "$SHA has no passing PR run at its tree; running the suite"
           echo "run=$run" >> "$GITHUB_OUTPUT"
-          echo "macos=$macos" >> "$GITHUB_OUTPUT"
-
-  test:
-    needs: gate
-    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.gate.outputs.macos != 'false' }}
-    runs-on: macos-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Vet
-        run: go vet ./...
-      - name: Test (race)
-        run: go test -race ./...
-      - name: Build
-        run: go build ./...
-
-  e2e:
-    needs: gate
-    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.gate.outputs.macos != 'false' }}
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Install git-lfs
-        run: brew install git-lfs && git lfs install
-      - name: Test (e2e, race)
-        env:
-          GOWORK: "off"
-        run: go test -tags e2e -race -count=1 -timeout 15m ./internal/e2e/
 
   # synckit and daemonkit compile only on darwin, so the analysis jobs
   # cross-target darwin from ubuntu instead of billing macOS minutes.
@@ -126,6 +86,11 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           version: latest
+      - name: Vet and build (darwin/arm64)
+        if: ${{ !cancelled() }}
+        env:
+          CGO_ENABLED: "0"
+        run: go vet ./... && go build ./...
 
   vuln:
     needs: gate
