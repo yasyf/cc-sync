@@ -4,10 +4,16 @@ on:
   push:
     tags: ["v*"]
 
-permissions:
-  contents: write
-
 jobs:
+  macos:
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/macos.yml
+
   release:
+    needs: macos
+    permissions:
+      contents: write
     uses: yasyf/homebrew-tap/.github/workflows/release-go.yml@41f8de6765b3b833ef333b0b98f5683f0e46685b
     secrets: inherit

@@ -70,42 +70,6 @@ jobs:
           echo "run=$run" >> "$GITHUB_OUTPUT"
           echo "macos=$macos" >> "$GITHUB_OUTPUT"
 
-  test:
-    needs: gate
-    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.gate.outputs.macos != 'false' }}
-    runs-on: macos-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Vet
-        run: go vet ./...
-      - name: Test (race)
-        run: go test -race ./...
-      - name: Build
-        run: go build ./...
-
-  e2e:
-    needs: gate
-    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.gate.outputs.macos != 'false' }}
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Install git-lfs
-        run: brew install git-lfs && git lfs install
-      - name: Test (e2e, race)
-        env:
-          GOWORK: "off"
-        run: go test -tags e2e -race -count=1 -timeout 15m ./internal/e2e/
-
   # synckit and daemonkit compile only on darwin, so the analysis jobs
   # cross-target darwin from ubuntu instead of billing macOS minutes.
   lint:
@@ -126,6 +90,13 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           version: latest
+      - name: Vet and build (darwin/arm64)
+        if: ${{ !cancelled() }}
+        env:
+          GOOS: darwin
+          GOARCH: arm64
+          CGO_ENABLED: "0"
+        run: go vet ./... && go build ./...
 
   vuln:
     needs: gate
