@@ -89,8 +89,6 @@ jobs:
       - name: Vet and build (darwin/arm64)
         if: ${{ !cancelled() }}
         env:
-          GOOS: darwin
-          GOARCH: arm64
           CGO_ENABLED: "0"
         run: go vet ./... && go build ./...
 
